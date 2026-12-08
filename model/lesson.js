@@ -1,5 +1,5 @@
 export const SIGNAL_VALUES = ["静默", "短音", "长音", "双色"];
-export const COMBINED_STATES = ["未指定", "冲突"];
+export const COMBINED_STATES = ["未指定", "冲突", "停止驱动"];
 export const MAX_STEPS = 16;
 export const MAX_WATCH = 22;
 export const MAX_SOURCES = 30;
@@ -63,9 +63,13 @@ export function lessonShape(value, layout) {
     const label = caption(record.label, "步骤名称", 50);
     const note = caption(record.note ?? "", "步骤提示", 240, true);
     const assignments = itemMap(record.assignments, enabled, layout.sources, SIGNAL_VALUES, "教员发出的信号");
+    const disabled = knownReferences(array(record.disabled ?? [], "关闭来源", MAX_SOURCES), enabled, "关闭来源");
+    if (disabled.some(key => Object.hasOwn(assignments, key))) {
+      throw new Error("同一来源不能在同一步既给值又关闭");
+    }
     const expected = itemMap(record.expected, considered, layout.observers,
                              [...SIGNAL_VALUES, ...COMBINED_STATES], "预计观察");
-    return {number: index + 1, label, note, assignments, expected};
+    return {number: index + 1, label, note, assignments, expected, disabled};
   });
   return {title, aim, sources, watched, steps};
 }

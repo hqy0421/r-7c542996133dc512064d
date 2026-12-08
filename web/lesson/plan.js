@@ -3,9 +3,34 @@ import {control, element, id, labelFor, pointLabel, setOptions} from "./view.js"
 import {COMBINED_STATES, SIGNAL_VALUES as VALUES, MAX_STEPS as MAX_COUNT} from "../../model/lesson.js";
 
 const EXPECTED = [...VALUES, ...COMBINED_STATES];
+const OFF = "关闭";
 
 function defaultStep(number) {
-  return {label: "讲解 " + number, note: "", assignments: {}, expected: {}};
+  return {label: "讲解 " + number, note: "", assignments: {}, expected: {}, disabled: []};
+}
+
+function sourceColumn(title, points, values, step) {
+  const container = element("div");
+  container.append(element("h4", title));
+  if (!points.length) {
+    container.append(element("p", "先在此图稿选择端点。", "text-low"));
+  }
+  for (const endpoint of points) {
+    const select = element("select");
+    select.dataset.endpoint = endpoint.key;
+    select.dataset.type = "source";
+    const chosen = step.assignments[endpoint.key]
+      ?? ((step.disabled ?? []).includes(endpoint.key) ? OFF : "");
+    setOptions(select, [["", "留空"], ...values.map(key => [key, key]), [OFF, "关闭（停止驱动）"]], chosen);
+    select.addEventListener("change", () => {
+      delete step.assignments[endpoint.key];
+      step.disabled = (step.disabled ?? []).filter(key => key !== endpoint.key);
+      if (select.value === OFF) step.disabled.push(endpoint.key);
+      else if (select.value) step.assignments[endpoint.key] = select.value;
+    });
+    container.append(labelFor(pointLabel(endpoint), select));
+  }
+  return container;
 }
 
 function dataColumn(title, points, values, draft, role) {
@@ -70,7 +95,7 @@ export class PlanEditor {
     const poolWatched = new Set(this.endpoints.observers.map(row => row.key));
     this.sources = new Set(old.sources.filter(key => poolSources.has(key)));
     this.watchers = new Set(old.watched.filter(key => poolWatched.has(key)));
-    this.steps = structuredClone(old.steps);
+    this.steps = structuredClone(old.steps).map(step => ({disabled: [], ...step}));
     const fields = this.form.elements;
     fields.title.value = [...old.title].slice(0, 52).join("") + " · 副本";
     fields.aim.value = old.aim;
@@ -177,7 +202,7 @@ export class PlanEditor {
       const fields = element("div", undefined, "step-form");
       this.markFields(fields, step);
       const columns = element("div", undefined, "step-listing");
-      columns.append(dataColumn("实际指定给来源", sources, VALUES, step.assignments, "source"),
+      columns.append(sourceColumn("实际指定给来源", sources, VALUES, step),
         dataColumn("预期在观察点看到", watched, EXPECTED, step.expected, "watch"));
       article.append(element("h4", "第 " + (i + 1) + " 步"), fields, this.controlRow(i), columns);
       return article;
@@ -199,6 +224,7 @@ export class PlanEditor {
           note: step.note,
           assignments: only(step.assignments, this.sources),
           expected: only(step.expected, this.watchers),
+          disabled: (step.disabled ?? []).filter(key => this.sources.has(key)),
         })),
       },
     };

@@ -46,10 +46,27 @@ function valuesByGroup(topology, assignments) {
   return by;
 }
 
-function observed(topology, endpoint, values, expected) {
+function haltedGroups(topology, sources, off) {
+  const designated = new Map();
+  for (const key of sources) {
+    const group = topology.byEndpoint.get(key);
+    if (!group) continue;
+    const record = designated.get(group.key) ?? [];
+    record.push(key);
+    designated.set(group.key, record);
+  }
+  const halted = new Set();
+  for (const [key, members] of designated) {
+    if (members.every(member => off.has(member))) halted.add(key);
+  }
+  return halted;
+}
+
+function observed(topology, endpoint, values, expected, halted) {
   const group = topology.byEndpoint.get(endpoint.key);
   const contributors = values.get(group.key) ?? [];
-  const value = determine(contributors);
+  const value = contributors.length ? determine(contributors)
+    : halted.has(group.key) ? "停止驱动" : "未指定";
   const required = expected[endpoint.key] ?? null;
   return {
     endpoint, group: group.key, label: group.label, value, required, contributors,
@@ -73,8 +90,14 @@ export function describeEndpoints(topology) {
 
 export function preview(topology, plan) {
   const actions = plan.steps.map(step => {
-    const values = valuesByGroup(topology, step.assignments);
-    const readings = plan.watched.map(point => observed(topology, topology.observers.get(point), values, step.expected));
+    const off = new Set(step.disabled ?? []);
+    const active = off.size
+      ? Object.fromEntries(Object.entries(step.assignments).filter(([key]) => !off.has(key)))
+      : step.assignments;
+    const values = valuesByGroup(topology, active);
+    const halted = haltedGroups(topology, plan.sources, off);
+    const readings = plan.watched.map(point =>
+      observed(topology, topology.observers.get(point), values, step.expected, halted));
     return {number: step.number, label: step.label, note: step.note, readings};
   });
   return actions;

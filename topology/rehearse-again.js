@@ -22,6 +22,7 @@ function stripMissing(plan, topology) {
     watched: plan.watched.filter(key => observers.has(key)),
     steps: plan.steps.map(step => ({
       ...step, assignments: acceptedMap(step.assignments, sources), expected: acceptedMap(step.expected, observers),
+      disabled: (step.disabled ?? []).filter(key => sources.has(key)),
     })),
   };
 }

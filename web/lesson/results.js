@@ -129,9 +129,11 @@ export class Results {
       panel.replaceChildren(element("p", "点一个端点，查看这一步同组成员及信号来源。"));
       return;
     }
-    const configured = this.model.plan.steps[this.stepAt - 1].assignments;
+    const step = this.model.plan.steps[this.stepAt - 1];
+    const configured = step.assignments;
     const roots = group.filter(endpoint => Object.hasOwn(configured, endpoint.key))
       .map(endpoint => ({endpoint, value: configured[endpoint.key]}));
+    const closed = group.filter(endpoint => (step.disabled ?? []).includes(endpoint.key));
     const list = element("ul");
     for (const end of group.slice(0, 18)) {
       const path = element("li");
@@ -145,8 +147,10 @@ export class Results {
       list.append(path);
     }
     const scope = group.length > 18 ? " · 显示前 18 个" : "";
-    const extra = roots.length ? roots.map(item => sideText(item.endpoint, pages) + " = " + item.value).join("；")
-      : "此步骤没有观察到由练习指定的来源";
+    const parts = [];
+    if (roots.length) parts.push(roots.map(item => sideText(item.endpoint, pages) + " = " + item.value).join("；"));
+    if (closed.length) parts.push("已关闭：" + closed.map(endpoint => sideText(endpoint, pages)).join("；"));
+    const extra = parts.length ? parts.join("。") : "此步骤没有观察到由练习指定的来源";
     panel.replaceChildren(element("h3", "实际连通成员" + scope), list, element("p", extra));
   }
 

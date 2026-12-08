@@ -55,6 +55,88 @@ test("unavailable and conflicting sources are handled by role and actual members
   assert.throws(() => lessonShape({...draft, sources: ["send/S1/ref"]}, topology), /未知端点/);
 });
 
+const twoSourceDraft = () => edit(edit(seed, {type: "add-node", page: "send", node: {
+  id: "N01", kind: "symbol", family: "source", variant: "plain", label: "附加来源", x: 125, y: 175,
+}}), {type: "connect", page: "send", wire: {
+  id: "C1", a: {node: "N01", pin: "out"}, b: {node: "J1", pin: "tap"},
+}});
+
+test("a step can shut a source so the remaining driver decides, and full shutdown reads 停止驱动", () => {
+  const topology = lessonTopology(twoSourceDraft());
+  const extra = "send/N01/out";
+  const plan = lessonShape({...draft, sources: [source, extra], steps: [
+    {label: "关掉一只", assignments: {[extra]: "长音"}, disabled: [source],
+     expected: {[watcher1]: "长音", [watcher2]: "长音"}},
+    {label: "全部退出", assignments: {}, disabled: [source, extra],
+     expected: {[watcher1]: "停止驱动", [watcher2]: "停止驱动"}},
+    {label: "留空", assignments: {}, expected: {[watcher1]: "未指定"}},
+  ]}, topology);
+  const [solo, allOff, blank] = preview(topology, plan);
+  assert.deepEqual(solo.readings.map(item => item.value), ["长音", "长音"]);
+  assert.deepEqual(solo.readings.map(item => item.result), ["match", "match"]);
+  assert.deepEqual(solo.readings[0].contributors.map(item => item.endpoint.key), [extra]);
+  assert.deepEqual(allOff.readings.map(item => item.value), ["停止驱动", "停止驱动"]);
+  assert.deepEqual(allOff.readings.map(item => item.result), ["match", "match"]);
+  assert.equal(blank.readings[0].value, "未指定");
+  assert.equal(blank.readings[0].result, "match");
+});
+
+test("shutdown sources are validated per step like assignments", () => {
+  const topology = lessonTopology(seed);
+  assert.throws(() => lessonShape({...draft, steps: [
+    {label: "矛盾", assignments: {[source]: "短音"}, disabled: [source], expected: {}},
+  ]}, topology), /既给值又关闭/);
+  assert.throws(() => lessonShape({...draft, steps: [
+    {label: "未知", assignments: {}, disabled: ["send/S1/ref"], expected: {}},
+  ]}, topology), /未知端点/);
+  assert.throws(() => lessonShape({...draft, steps: [
+    {label: "重复", assignments: {}, disabled: [source, source], expected: {}},
+  ]}, topology), /重复项/);
+  const legacy = lessonShape(draft, topology);
+  assert.deepEqual(legacy.steps[0].disabled, []);
+  assert.equal(preview(topology, legacy)[1].readings[1].value, "未指定");
+});
+
+test("saved shutdown steps survive archiving and reruns stay per-step", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "circuitfolio-lesson-off-"));
+  try {
+    const filename = join(folder, "draft.json");
+    const wired = twoSourceDraft();
+    const base = createStore(filename, wired);
+    const desk = createLessonStore(filename, base);
+    const extra = "send/N01/out";
+    const record = desk.record({baseRevision: 0, archiveRevision: 0, plan: {
+      ...draft, sources: [source, extra],
+      steps: [
+        {label: "关掉一只", assignments: {[extra]: "长音"}, disabled: [source], expected: {[watcher1]: "长音"}},
+        {label: "全部退出", assignments: {}, disabled: [source, extra], expected: {[watcher1]: "停止驱动"}},
+        {label: "留空", assignments: {}, expected: {[watcher1]: "未指定"}},
+      ],
+    }});
+    assert.equal(record.steps[1].readings[0].value, "停止驱动");
+    const reopened = createLessonStore(filename, base);
+    const again = reopened.get(record.id);
+    assert.equal(again.steps[0].readings[0].value, "长音");
+    assert.equal(again.steps[1].readings[0].value, "停止驱动");
+    assert.equal(again.steps[2].readings[0].value, "未指定");
+    base.save(edit(wired, {type: "remove-node", page: "send", id: "N01"}), 0);
+    const rerun = reopened.recheck(record.id, "1");
+    assert.equal(rerun.omissions[0].key, extra);
+    const solo = rerun.rows.find(row => row.number === 1 && row.endpoint.key === watcher1);
+    assert.equal(solo.valueBefore, "长音");
+    assert.equal(solo.valueNow, "停止驱动");
+    assert.equal(solo.kind, "value");
+    const allOff = rerun.rows.find(row => row.number === 2 && row.endpoint.key === watcher1);
+    assert.equal(allOff.valueNow, "停止驱动");
+    assert.equal(allOff.kind, "group");
+    const blank = rerun.rows.find(row => row.number === 3 && row.endpoint.key === watcher1);
+    assert.equal(blank.valueNow, "未指定");
+    assert.equal(blank.kind, "group");
+  } finally {
+    await rm(folder, {recursive: true, force: true});
+  }
+});
+
 test("saved lesson and current rerun do not conflate changed roles or readings", async () => {
   const folder = await mkdtemp(join(tmpdir(), "circuitfolio-lesson-"));
   try {
